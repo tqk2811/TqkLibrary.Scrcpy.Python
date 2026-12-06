@@ -61,6 +61,9 @@ class Scrcpy(IScrcpy):
         self._serverProcess: Optional[subprocess.Popen] = None
         self._activeSockets: Optional[List[Optional[socket.socket]]] = None
         self._screen_size_cache: Optional[Size] = None
+        # Tăng mỗi lần Connect thành công: disconnect callback muộn của phiên cũ mang số cũ
+        # nên không dừng nhầm phiên mới.
+        self._session_gen = 0
         self._handle = None
 
         self._handle = ScrcpyAlloc()
@@ -290,27 +293,38 @@ class Scrcpy(IScrcpy):
                 return False
 
         # Pass socket fd vào native và thực hiện ScrcpyConnect
-        try:
-            with self._countdown_event:
-                connected = ScrcpyConnect(
-                    self._handle,
-                    POINTER(ScrcpyNativeConfig)(native_config),
-                    _socket_handle(video_sock),
-                    _socket_handle(audio_sock),
-                    _socket_handle(control_sock),
-                )
-        except Exception:
+        # Gán state phiên mới NGAY trong vùng giữ semaphore: nếu nhả trước khi gán, Stop()
+        # (vd từ disconnect callback muộn của phiên cũ) chen vào dừng native phiên mới mà
+        # không thấy socket/tiến trình adb để đóng -> rò.
+        if not self._acquire_op():
             cleanup_failed()
             return False
+        try:
+            connected = ScrcpyConnect(
+                self._handle,
+                POINTER(ScrcpyNativeConfig)(native_config),
+                _socket_handle(video_sock),
+                _socket_handle(audio_sock),
+                _socket_handle(control_sock),
+            )
+            if connected:
+                self._session_gen += 1
+                self._serverProcess = server_process
+                self._activeSockets = [video_sock, audio_sock, control_sock]
+        except Exception:
+            connected = False
+        finally:
+            self._countdown_event.release()
 
-        if connected:
-            self._serverProcess = server_process
-            self._activeSockets = [video_sock, audio_sock, control_sock]
-        else:
+        if not connected:
             cleanup_failed()
         return bool(connected)
 
     def Stop(self) -> None:
+        self._stop_session(None)
+
+    def _stop_session(self, expected_gen: Optional[int]) -> None:
+        """expected_gen != None: chỉ dừng nếu phiên hiện tại vẫn là phiên đó (dùng cho callback)."""
         # Chờ op đang chạy (screenshot, đọc audio...) xong rồi mới stop. Bản cũ acquire
         # non-blocking và bỏ về im lặng khi có op đang giữ semaphore, nên Stop() (kể cả Stop do
         # disconnect callback gọi) có thể không dừng gì, rò socket và tiến trình adb server.
@@ -318,6 +332,8 @@ class Scrcpy(IScrcpy):
         if not self._acquire_op():
             return
         try:
+            if expected_gen is not None and expected_gen != self._session_gen:
+                return
             ScrcpyStop(self._handle)
             sockets = self._activeSockets
             self._activeSockets = None
@@ -466,8 +482,11 @@ class Scrcpy(IScrcpy):
         except ValueError:
             src = ScrcpyDisconnectSource.Video
 
+        # Chụp số phiên ngay lúc native báo, trước khi thread chạy (có thể muộn sau Connect mới)
+        gen = self._session_gen
+
         def run():
-            self.Stop()
+            self._stop_session(gen)
             self.OnDisconnect.Fire(self, src)
 
         threading.Thread(target=run, daemon=True).start()
