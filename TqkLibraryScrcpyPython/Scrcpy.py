@@ -65,6 +65,9 @@ class Scrcpy(IScrcpy):
 
         self._handle = ScrcpyAlloc()
         if not self._handle:
+            # Đặt cờ trước khi ném: __del__ không được gọi native với handle null.
+            self._handle = None
+            self._is_disposed = True
             raise RuntimeError("ScrcpyAlloc failed")
 
         try:
@@ -528,11 +531,12 @@ class Scrcpy(IScrcpy):
             return
         self._is_disposed = True
 
-        # Stop trước khi đóng cửa semaphore
-        try:
-            ScrcpyStop(self._handle)
-        except Exception:
-            pass
+        # Stop trước khi đóng cửa semaphore (handle null = alloc hỏng, không gọi native)
+        if self._handle:
+            try:
+                ScrcpyStop(self._handle)
+            except Exception:
+                pass
         sockets = self._activeSockets
         self._activeSockets = None
         if sockets:
