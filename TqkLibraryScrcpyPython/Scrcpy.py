@@ -88,6 +88,24 @@ class Scrcpy(IScrcpy):
             ScrcpyFree(handle)
             raise
 
+    # --- Semaphore helper ---
+
+    def _acquire_op(self) -> bool:
+        """Chiếm semaphore cho một op native; trả False nếu instance đã/đang Dispose.
+
+        Dispose giữ semaphore vĩnh viễn, nên `with self._countdown_event` sau bước kiểm
+        `_is_disposed` có thể treo mãi nếu Dispose chen vào giữa (TOCTOU). Lặp acquire có
+        timeout và kiểm lại cờ mỗi vòng. Trả True thì người gọi PHẢI release.
+        """
+        while True:
+            if self._is_disposed:
+                return False
+            if self._countdown_event.acquire(timeout=0.1):
+                if self._is_disposed:
+                    self._countdown_event.release()
+                    return False
+                return True
+
     # --- Properties ---
 
     @property
@@ -101,10 +119,12 @@ class Scrcpy(IScrcpy):
     @property
     def IsConnected(self) -> bool:
         # Dispose giữ semaphore vĩnh viễn: không chặn ở đây thì gọi sau Dispose treo mãi
-        if self._is_disposed:
+        if not self._acquire_op():
             return False
-        with self._countdown_event:
+        try:
             return IsHaveScrcpyInstance(self._handle)
+        finally:
+            self._countdown_event.release()
 
     @property
     def ScreenSize(self) -> Size:
@@ -294,15 +314,10 @@ class Scrcpy(IScrcpy):
         # Chờ op đang chạy (screenshot, đọc audio...) xong rồi mới stop. Bản cũ acquire
         # non-blocking và bỏ về im lặng khi có op đang giữ semaphore, nên Stop() (kể cả Stop do
         # disconnect callback gọi) có thể không dừng gì, rò socket và tiến trình adb server.
-        # Lặp có timeout để thoát được nếu Dispose chiếm semaphore vĩnh viễn trong lúc chờ.
-        while True:
-            if self._is_disposed:
-                return
-            if self._countdown_event.acquire(timeout=0.1):
-                break
+        # _acquire_op lặp có timeout để thoát được nếu Dispose chiếm semaphore vĩnh viễn.
+        if not self._acquire_op():
+            return
         try:
-            if self._is_disposed:
-                return
             ScrcpyStop(self._handle)
             sockets = self._activeSockets
             self._activeSockets = None
@@ -326,10 +341,12 @@ class Scrcpy(IScrcpy):
     def _get_screen_size(self) -> Size:
         w = c_int32(0)
         h = c_int32(0)
-        if self._is_disposed:
+        if not self._acquire_op():
             return self._screen_size_cache or Size(0, 0)
-        with self._countdown_event:
+        try:
             ScrcpyGetScreenSize(self._handle, byref(w), byref(h))
+        finally:
+            self._countdown_event.release()
         if w.value == -1 or h.value == -1:
             return self._screen_size_cache or Size(0, 0)
         return Size(w.value, h.value)
@@ -358,7 +375,9 @@ class Scrcpy(IScrcpy):
         if swsFlag is None:
             swsFlag = SwsFlag.SWS_FAST_BILINEAR
 
-        with self._countdown_event:
+        if not self._acquire_op():
+            return None
+        try:
             ok = ScrcpyGetScreenShot(
                 self._handle,
                 image_buffer,
@@ -368,6 +387,8 @@ class Scrcpy(IScrcpy):
                 fix_size.Width * 4,
                 int(swsFlag.value),
             )
+        finally:
+            self._countdown_event.release()
 
         if not ok:
             return None
@@ -395,7 +416,9 @@ class Scrcpy(IScrcpy):
             return None
         c_buffer = (c_ubyte * size).from_buffer(buffer)
         out_bytes = c_int32(0)
-        with self._countdown_event:
+        if not self._acquire_op():
+            return None
+        try:
             pts = ScrcpyReadAudioRaw(
                 self._handle,
                 c_buffer,
@@ -407,6 +430,8 @@ class Scrcpy(IScrcpy):
                 int(wait_frame_time_ms),
                 byref(out_bytes),
             )
+        finally:
+            self._countdown_event.release()
         return (pts, out_bytes.value)
 
     # --- Control send ---
@@ -415,8 +440,12 @@ class Scrcpy(IScrcpy):
         if self._is_disposed or not command:
             return False
         c_command = (c_ubyte * len(command))(*command)
-        with self._countdown_event:
+        if not self._acquire_op():
+            return False
+        try:
             return bool(ScrcpyControlCommand(self._handle, c_command, len(command)))
+        finally:
+            self._countdown_event.release()
 
     # --- Native register helpers (gọi từ ScrcpyControl) ---
 
