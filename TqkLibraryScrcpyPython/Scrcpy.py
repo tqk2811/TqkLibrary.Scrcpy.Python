@@ -288,11 +288,18 @@ class Scrcpy(IScrcpy):
         return bool(connected)
 
     def Stop(self) -> None:
-        if self._is_disposed:
-            return
-        if not self._countdown_event.acquire(blocking=False):
-            return
+        # Chờ op đang chạy (screenshot, đọc audio...) xong rồi mới stop. Bản cũ acquire
+        # non-blocking và bỏ về im lặng khi có op đang giữ semaphore, nên Stop() (kể cả Stop do
+        # disconnect callback gọi) có thể không dừng gì, rò socket và tiến trình adb server.
+        # Lặp có timeout để thoát được nếu Dispose chiếm semaphore vĩnh viễn trong lúc chờ.
+        while True:
+            if self._is_disposed:
+                return
+            if self._countdown_event.acquire(timeout=0.1):
+                break
         try:
+            if self._is_disposed:
+                return
             ScrcpyStop(self._handle)
             sockets = self._activeSockets
             self._activeSockets = None
