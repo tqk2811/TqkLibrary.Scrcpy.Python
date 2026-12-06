@@ -52,6 +52,12 @@ class ScrcpyControlHelper:
         """Tạo gói lệnh chỉ chứa loại (type)"""
         return ScrcpyControlHelper._write_control_message(type)
 
+    @staticmethod
+    def _enum_value(value: Any) -> int:
+        """Nhận cả member enum lẫn int thô (các tham số mặc định như meta_state=0x8000,
+        button=1 là int, gọi .value trên int sẽ ném AttributeError)."""
+        return int(value.value) if hasattr(value, 'value') else int(value)
+
     # --- Fixed-Point Helpers (Giữ nguyên) ---
 
     @staticmethod
@@ -100,10 +106,10 @@ class ScrcpyControlHelper:
         # meta_state (AndroidKeyEventMeta): uint -> I
         return ScrcpyControlHelper._write_control_message(
             ScrcpyControlType.TYPE_INJECT_KEYCODE,
-            ('B', action.value),
-            ('I', keycode.value),
+            ('B', ScrcpyControlHelper._enum_value(action)),
+            ('I', ScrcpyControlHelper._enum_value(keycode)),
             ('I', repeat), # repeat là uint/int32 trong scrcpy, dùng I
-            ('I', meta_state.value)
+            ('I', ScrcpyControlHelper._enum_value(meta_state))
         )
 
     @staticmethod
@@ -144,12 +150,12 @@ class ScrcpyControlHelper:
         # buttons (AndroidMotionEventButton): int/enum 4 bytes -> I
         return ScrcpyControlHelper._write_control_message(
             ScrcpyControlType.TYPE_INJECT_TOUCH_EVENT,
-            ('B', action.value),
+            ('B', ScrcpyControlHelper._enum_value(action)),
             ('q', pointer_id),
             ('Rectangle', position),
             ('H', ScrcpyControlHelper.to_unsigned_fixed_point_16(pressure)),
-            ('I', action_button.value),
-            ('I', buttons.value)
+            ('I', ScrcpyControlHelper._enum_value(action_button)),
+            ('I', ScrcpyControlHelper._enum_value(buttons))
         )
 
     @staticmethod
@@ -181,7 +187,7 @@ class ScrcpyControlHelper:
             ('Rectangle', position),
             ('h', ScrcpyControlHelper.to_signed_fixed_point_16(h)),
             ('h', ScrcpyControlHelper.to_signed_fixed_point_16(v)),
-            ('I', button.value)
+            ('I', ScrcpyControlHelper._enum_value(button))
         )
 
     @staticmethod
@@ -211,7 +217,7 @@ class ScrcpyControlHelper:
         # copy_key (CopyKey): byte -> B
         return ScrcpyControlHelper._write_control_message(
             ScrcpyControlType.TYPE_GET_CLIPBOARD,
-            ('B', copy_key.value)
+            ('B', ScrcpyControlHelper._enum_value(copy_key))
         )
 
     @staticmethod
@@ -230,7 +236,7 @@ class ScrcpyControlHelper:
         # key_event_action (AndroidKeyEventAction): byte -> B
         return ScrcpyControlHelper._write_control_message(
             ScrcpyControlType.TYPE_BACK_OR_SCREEN_ON,
-            ('B', key_event_action.value)
+            ('B', ScrcpyControlHelper._enum_value(key_event_action))
         )
 
     @staticmethod
