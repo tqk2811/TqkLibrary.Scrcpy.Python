@@ -97,6 +97,9 @@ class Scrcpy(IScrcpy):
 
     @property
     def IsConnected(self) -> bool:
+        # Dispose giữ semaphore vĩnh viễn: không chặn ở đây thì gọi sau Dispose treo mãi
+        if self._is_disposed:
+            return False
         with self._countdown_event:
             return IsHaveScrcpyInstance(self._handle)
 
@@ -313,6 +316,8 @@ class Scrcpy(IScrcpy):
     def _get_screen_size(self) -> Size:
         w = c_int32(0)
         h = c_int32(0)
+        if self._is_disposed:
+            return self._screen_size_cache or Size(0, 0)
         with self._countdown_event:
             ScrcpyGetScreenSize(self._handle, byref(w), byref(h))
         if w.value == -1 or h.value == -1:
