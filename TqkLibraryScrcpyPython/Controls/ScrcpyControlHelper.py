@@ -28,7 +28,7 @@ class ScrcpyControlHelper:
         Hàm chung để đóng gói thông báo điều khiển.
         payload_parts: Tuple của (format_char, value)
         Format chars (Big-Endian): B (uint8), I (uint32), q (int64), H (uint16), h (int16), ? (bool), s (bytes)
-        Lưu ý: Các enum được truyền vào phải sử dụng thuộc tính .value để lấy giá trị số nguyên cơ bản.
+        Lưu ý: value phải là số nguyên đã chuẩn hoá; enum hoặc int từ người gọi đi qua _enum_value() trước khi đưa vào đây.
         """
         with io.BytesIO() as stream:
             # Viết loại thông báo (1 byte, uint8)
