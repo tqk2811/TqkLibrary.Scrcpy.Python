@@ -1,9 +1,9 @@
 # Backlog
 
-## [Vừa] Dispose có thể free handle khi op native còn đang chạy; op song song có thể treo
+## [Vừa] Dispose có thể free handle khi op native còn đang chạy
 
 - Vị trí: `TqkLibraryScrcpyPython/Scrcpy.py:553` (Dispose), các op `with self._countdown_event` (GetScreenShot, ReadAudioRaw, SendControl).
-- Vấn đề: `Semaphore(1)` vừa tuần tự hoá mọi op vừa làm cổng dispose. Dispose chờ tối đa 5s rồi vẫn `ScrcpyFree` dù op chưa xong (use-after-free nếu op native bị kẹt). Op đã qua kiểm `_is_disposed` rồi mới chờ semaphore thì treo vĩnh viễn khi Dispose chiếm semaphore trước.
+- Vấn đề: `Semaphore(1)` vừa tuần tự hoá mọi op vừa làm cổng dispose. Dispose chờ tối đa 5s rồi vẫn `ScrcpyFree` dù op chưa xong (use-after-free nếu op native bị kẹt). (Phần op treo vĩnh viễn khi Dispose chen vào đã sửa bằng `_acquire_op`.)
 - Vì sao: cần thiết kế lại kiểu đếm tham chiếu (như `CountdownEvent` bên C#) để op song song được và Dispose chờ đúng; thay đổi lớn, cần quyết.
 - Ghi: 2026-12-06.
 
@@ -33,4 +33,11 @@
 - Vị trí: `TqkLibraryScrcpyPython/Controls/ScrcpyControlHelper.py:196`.
 - Vấn đề: protocol scrcpy cho phép text rỗng (xoá clipboard thiết bị) nhưng helper ném ValueError.
 - Vì sao: nới điều kiện là đổi hành vi API công khai; cần user duyệt.
+- Ghi: 2026-12-06.
+
+## [Thấp] ReadAudioRaw với wait_frame_time_ms lớn chặn Stop() lâu
+
+- Vị trí: `TqkLibraryScrcpyPython/Scrcpy.py` (ReadAudioRaw, Stop).
+- Vấn đề: ReadAudioRaw giữ semaphore suốt thời gian native chờ frame; Stop() phải chờ hết `wait_frame_time_ms` (giá trị âm đã được ép về 0). Repo không có mã native nên chưa biết `ScrcpyStop` gọi song song có đánh thức được lần chờ an toàn không.
+- Vì sao: cần đọc mã native để quyết định cho Stop gọi `ScrcpyStop` ngoài semaphore (như Dispose) hay chặn trần thời gian chờ phía Python.
 - Ghi: 2026-12-06.

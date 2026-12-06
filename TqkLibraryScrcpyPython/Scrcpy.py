@@ -432,6 +432,11 @@ class Scrcpy(IScrcpy):
             return None
         c_buffer = (c_ubyte * size).from_buffer(buffer)
         out_bytes = c_int32(0)
+        # Tham số native là DWORD: số âm bị ctypes quấn thành 0xFFFFFFFF = INFINITE, op giữ
+        # semaphore vô hạn và Stop()/Dispose chờ mãi. Âm -> 0 (không chờ).
+        wait_ms = int(wait_frame_time_ms)
+        if wait_ms < 0:
+            wait_ms = 0
         if not self._acquire_op():
             return None
         try:
@@ -443,7 +448,7 @@ class Scrcpy(IScrcpy):
                 int(out_sample_rate),
                 int(out_sample_fmt.value),
                 int(last_pts),
-                int(wait_frame_time_ms),
+                wait_ms,
                 byref(out_bytes),
             )
         finally:
