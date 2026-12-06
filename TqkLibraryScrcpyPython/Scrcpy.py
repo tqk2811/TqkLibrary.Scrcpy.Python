@@ -54,26 +54,36 @@ class Scrcpy(IScrcpy):
         self._disconnectEvent = DisconnectEvent()
         self._clipboardEvent = ClipboardEvent()
 
-        self._handle = ScrcpyAlloc()
-        if not self._handle:
-            raise RuntimeError("ScrcpyAlloc failed")
-
-        self._control: ScrcpyControl = ScrcpyControl(self)
-
-        # Native callbacks — phải giữ ref trên instance để GC không thu hồi thunk
-        self._native_on_disconnect_delegate = NativeOnDisconnectDelegate(self._on_disconnect_callback)
-        if not RegisterDisconnectEvent(self._handle, self._native_on_disconnect_delegate):
-            raise RuntimeError("Failed to register disconnect event.")
-
-        self._uhdi_output_delegate = NativeUhdiOutputDelegate(self._uhdi_output_callback)
-        if not RegisterUhdiOutputEvent(self._handle, self._uhdi_output_delegate):
-            raise RuntimeError("Failed to register UHDI output event.")
-
+        # Khởi tạo state trước khi alloc: __init__ ném giữa chừng thì __del__/Dispose vẫn
+        # chạy được (thiếu các field này là AttributeError bị nuốt và handle native bị rò).
         self._countdown_event = threading.Semaphore(1)
         self._is_disposed = False
         self._serverProcess: Optional[subprocess.Popen] = None
         self._activeSockets: Optional[List[Optional[socket.socket]]] = None
         self._screen_size_cache: Optional[Size] = None
+        self._handle = None
+
+        self._handle = ScrcpyAlloc()
+        if not self._handle:
+            raise RuntimeError("ScrcpyAlloc failed")
+
+        try:
+            self._control: ScrcpyControl = ScrcpyControl(self)
+
+            # Native callbacks — phải giữ ref trên instance để GC không thu hồi thunk
+            self._native_on_disconnect_delegate = NativeOnDisconnectDelegate(self._on_disconnect_callback)
+            if not RegisterDisconnectEvent(self._handle, self._native_on_disconnect_delegate):
+                raise RuntimeError("Failed to register disconnect event.")
+
+            self._uhdi_output_delegate = NativeUhdiOutputDelegate(self._uhdi_output_callback)
+            if not RegisterUhdiOutputEvent(self._handle, self._uhdi_output_delegate):
+                raise RuntimeError("Failed to register UHDI output event.")
+        except BaseException:
+            handle = self._handle
+            self._handle = None
+            self._is_disposed = True
+            ScrcpyFree(handle)
+            raise
 
     # --- Properties ---
 
